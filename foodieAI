@@ -1,0 +1,239 @@
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import random
+from urllib.parse import parse_qs, urlparse
+import http.cookies as cookies
+
+PORT = 8080
+
+# --- AUTHENTICATION ---
+AUTH_USER = "klh"
+AUTH_PASS = "university"
+
+# ----------------------------
+# ENHANCED DATABASE WITH REVIEWS
+# ----------------------------
+FOOD_DB = {
+    "Veg Items": {
+        "Zesty Paneer Wrap": {"price": 180, "img": "https://images.unsplash.com/photo-1626776876729-bab4369a5a5a?w=400", "reviews": []},
+        "Farmhouse Special Pizza": {"price": 450, "img": "https://images.unsplash.com/photo-1593560708920-61dd98c46a4e?w=400", "reviews": []},
+        "Veggie Supreme Nachos": {"price": 210, "img": "https://images.unsplash.com/photo-1513456852971-30c0b8199d4d?w=400", "reviews": []}
+    },
+    "Non-Veg Items": {
+        "Hyderabadi Dum Biryani": {"price": 350, "img": "https://images.unsplash.com/photo-1563379091339-03b21bc4a4f8?w=400", "reviews": []},
+        "Crispy Fried Chicken": {"price": 299, "img": "https://images.unsplash.com/photo-1562967914-608f82629710?w=400", "reviews": []},
+        "Butter Chicken Bowl": {"price": 320, "img": "https://images.unsplash.com/photo-1603894527026-267439985823?w=400", "reviews": []}
+    },
+    "Beverages": {
+        "Classic Cold Coffee": {"price": 120, "img": "https://images.unsplash.com/photo-1517701550927-30cf4ba1dba5?w=400", "reviews": []},
+        "Red Velvet Jar": {"price": 160, "img": "https://images.unsplash.com/photo-1586788680434-30d324b2d46f?w=400", "reviews": []}
+    }
+}
+
+PLATFORMS = {
+    "Zomato": {"color": "#E23744", "fee": 40},
+    "Swiggy": {"color": "#FC8019", "fee": 35},
+    "EatSure": {"color": "#532A86", "fee": 0}
+}
+
+# ----------------------------
+# UI DESIGN (CSS)
+# ----------------------------
+CSS = """
+<style>
+    :root { --brand: #6366f1; --accent: #f43f5e; --bg: #f8fafc; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; margin: 0; background: var(--bg); color: #1e293b; }
+    .navbar { background: white; padding: 1rem 8%; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; box-shadow: 0 2px 10px rgba(0,0,0,0.05); z-index: 100;}
+    .nav-links a { margin-right: 20px; text-decoration: none; color: #64748b; font-weight: 500; transition: 0.3s; }
+    .nav-links a:hover { color: var(--brand); }
+    .brand-logo { font-size: 22px; font-weight: bold; color: var(--brand); text-decoration: none; }
+    .container { max-width: 1000px; margin: 2rem auto; padding: 0 20px; }
+    .menu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 25px; margin-top: 20px; }
+    .food-card { background: white; border-radius: 15px; overflow: hidden; border: 1px solid #e2e8f0; display: flex; flex-direction: column; }
+    .img-wrapper { position: relative; height: 180px; }
+    .food-img { width: 100%; height: 100%; object-fit: cover; }
+    .details { padding: 15px; flex-grow: 1; }
+    .plat-row { display: flex; justify-content: space-between; padding: 8px; border-radius: 8px; margin-bottom: 6px; border: 1px solid #f1f5f9; font-size: 13px; }
+    .plat-row.best { background: #eff6ff; border: 1px solid var(--brand); }
+    
+    /* Review Section */
+    .review-section { background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 15px; font-size: 13px; }
+    .review-item { border-bottom: 1px solid #cbd5e1; padding: 5px 0; margin-bottom: 5px; }
+    .stars { color: #f59e0b; font-weight: bold; }
+    .review-form input, .review-form select { width: 100%; padding: 8px; margin: 5px 0; border: 1px solid #cbd5e1; border-radius: 5px; box-sizing: border-box; }
+    .btn-review { background: var(--brand); color: white; border: none; padding: 8px; border-radius: 5px; cursor: pointer; width: 100%; font-weight: bold; }
+
+    .btn-main { background: var(--brand); color: white; padding: 12px; border: none; border-radius: 10px; font-weight: bold; cursor: pointer; text-decoration: none; display: block; text-align: center; }
+    
+    /* LOGIN BACKGROUND UPDATED */
+    .login-container { 
+        display:flex; 
+        align-items:center; 
+        justify-content:center; 
+        height:100vh; 
+        /* Overlay gradient for readability + Background Image */
+        background: linear-gradient(rgba(0,0,0,0.6), rgba(0,0,0,0.6)), 
+                    url('https://images.unsplash.com/photo-1555507036-ab1f4038808a?q=80&w=1920'); 
+        background-size:cover; 
+        background-position: center;
+        background-attachment: fixed;
+    }
+    
+    .login-box { background: rgba(255, 255, 255, 0.95); padding: 40px; border-radius: 20px; width: 350px; text-align: center; backdrop-filter: blur(10px); box-shadow: 0 20px 50px rgba(0,0,0,0.3); }
+    .login-box input { width: 100%; padding: 12px; margin: 10px 0; border: 1px solid #e2e8f0; border-radius: 8px; box-sizing: border-box; }
+    .section-title { margin: 40px 0 20px; border-left: 5px solid var(--brand); padding-left: 15px; }
+</style>
+"""
+
+class CustomFoodServer(BaseHTTPRequestHandler):
+    def is_authenticated(self):
+        cookie = self.headers.get('Cookie')
+        if cookie:
+            c = cookies.SimpleCookie(cookie)
+            return 'session' in c and c['session'].value == "auth_active"
+        return False
+
+    def generate_deals(self, base):
+        deals = []
+        for name, info in PLATFORMS.items():
+            markup = random.uniform(1.05, 1.15)
+            final_price = round((base * markup) + info['fee'])
+            deals.append({"name": name, "price": final_price, "color": info['color']})
+        return sorted(deals, key=lambda x: x["price"])
+
+    def do_POST(self):
+        length = int(self.headers['Content-Length'])
+        post_data = parse_qs(self.rfile.read(length).decode('utf-8'))
+
+        if self.path == "/login":
+            if post_data.get('username', [''])[0] == AUTH_USER and post_data.get('password', [''])[0] == AUTH_PASS:
+                self.send_response(303)
+                self.send_header('Set-Cookie', 'session=auth_active; Path=/; HttpOnly')
+                self.send_header('Location', '/')
+                self.end_headers()
+            else:
+                self.send_response(303)
+                self.send_header('Location', '/login?error=1')
+                self.end_headers()
+
+        elif self.path == "/submit_review":
+            item_name = post_data.get('item_name', [''])[0]
+            rating = post_data.get('rating', ['5'])[0]
+            comment = post_data.get('comment', [''])[0]
+            
+            for cat in FOOD_DB:
+                if item_name in FOOD_DB[cat]:
+                    FOOD_DB[cat][item_name]['reviews'].append({
+                        "rating": "★" * int(rating),
+                        "comment": comment
+                    })
+            
+            self.send_response(303)
+            self.send_header('Location', '/')
+            self.end_headers()
+
+    def do_GET(self):
+        if self.path == "/logout":
+            self.send_response(303)
+            self.send_header('Set-Cookie', 'session=; Path=/; Max-Age=0')
+            self.send_header('Location', '/login')
+            self.end_headers()
+            return
+
+        if not self.is_authenticated() and self.path != "/login":
+            self.send_response(303)
+            self.send_header('Location', '/login')
+            self.end_headers()
+            return
+
+        self.send_response(200)
+        self.send_header("Content-type", "text/html; charset=utf-8")
+        self.end_headers()
+
+        if self.path.startswith("/login"):
+            self.render_login()
+        elif self.path == "/about":
+            self.render_about()
+        else:
+            self.render_home()
+
+    def render_login(self):
+        error = "<p style='color:red;'>Invalid Credentials</p>" if "error" in self.path else ""
+        self.wfile.write(f"""
+        <html><head>{CSS}</head><body class="login-container">
+            <div class="login-box">
+                <h2 style="color:var(--brand); margin-bottom: 5px;">FoodieAI</h2>
+                <p style="color:#64748b; font-size: 14px; margin-bottom: 25px;">Stay Ahead of Every Bite</p>
+                {error}
+                <form method="POST" action="/login">
+                    <input type="text" name="username" placeholder="Username (klh)" required>
+                    <input type="password" name="password" placeholder="Password (university)" required>
+                    <button type="submit" class="btn-main" style="width:100%; margin-top:10px;">Login</button>
+                </form>
+            </div>
+        </body></html>""".encode())
+
+    def render_home(self):
+        content = ""
+        for category, items in FOOD_DB.items():
+            content += f"<h2 class='section-title'>{category}</h2><div class='menu-grid'>"
+            for name, data in items.items():
+                deals = self.generate_deals(data['price'])
+                plat_html = "".join([f"<div class='plat-row {'best' if d == deals[0] else ''}'><span style='color:{d['color']}'>{d['name']}</span> <b>Rs.{d['price']}</b></div>" for d in deals])
+                
+                reviews_html = "".join([f"<div class='review-item'><span class='stars'>{r['rating']}</span>: {r['comment']}</div>" for r in data['reviews'][-2:]])
+                if not reviews_html: reviews_html = "<p style='color:#94a3b8'>No reviews yet.</p>"
+
+                content += f"""
+                <div class="food-card">
+                    <div class="img-wrapper"><img src="{data['img']}" class="food-img"></div>
+                    <div class="details">
+                        <h3 style="margin: 0 0 10px 0;">{name}</h3>
+                        {plat_html}
+                    </div>
+                    <div class="review-section">
+                        <strong>Recent Reviews:</strong>
+                        {reviews_html}
+                        <hr style="border:0; border-top:1px solid #e2e8f0; margin:10px 0;">
+                        <form class="review-form" method="POST" action="/submit_review">
+                            <input type="hidden" name="item_name" value="{name}">
+                            <select name="rating">
+                                <option value="5">5 Stars</option>
+                                <option value="4">4 Stars</option>
+                                <option value="3">3 Stars</option>
+                                <option value="2">2 Stars</option>
+                                <option value="1">1 Star</option>
+                            </select>
+                            <input type="text" name="comment" placeholder="Your opinion..." required>
+                            <button type="submit" class="btn-review">Post Review</button>
+                        </form>
+                    </div>
+                </div>"""
+            content += "</div>"
+        self.render_layout(content)
+
+    def render_about(self):
+        about_content = """<div style="background:white; padding:40px; border-radius:15px; border:1px solid #e2e8f0;">
+        <h1>About FoodieAI</h1>
+        <p>Your smart companion for tracking real-time food prices and making smarter dining decisions at KLH University.</p>
+        </div>"""
+        self.render_layout(about_content)
+
+    def render_layout(self, main_content):
+        html = f"""
+        <!DOCTYPE html>
+        <html><head><title>FoodieAI</title>{CSS}</head><body>
+            <nav class="navbar">
+                <a href="/" class="brand-logo">FoodieAI</a>
+                <div class="nav-links">
+                    <a href="/">Home</a>
+                    <a href="/about">About Us</a>
+                    <a href="/logout" style="color:red">Logout</a>
+                </div>
+            </nav>
+            <div class="container">{main_content}</div>
+        </body></html>"""
+        self.wfile.write(html.encode())
+
+if __name__ == "__main__":
+    print(f"Server starting on http://localhost:{PORT}")
+    HTTPServer(("0.0.0.0", PORT), CustomFoodServer).serve_forever()
